@@ -1,8 +1,8 @@
 # App Store listing
 
-**Name** (30 max): Vaka: Sleep Control for Mac
+**Name** (30 max): Vaka: Sleep control
 
-**Subtitle** (30 max): Awake with the lid closed
+**Subtitle** (30 max): Sleep control for Mac
 
 **Category:** Utilities
 
