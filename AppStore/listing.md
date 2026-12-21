@@ -14,6 +14,8 @@
 
 Vaka keeps your Mac awake when you need it to be, and lets it sleep when you don't.
 
+Keep your AI agents running. Vaka stops your Mac from falling asleep partway through a long task, even with the lid closed, so agents, builds and downloads on your Mac can keep going.
+
 Click the rune in the menu bar and choose what to prevent:
 
 - System sleep
