@@ -1,5 +1,4 @@
 import AppKit
-import VakaCore
 
 /// The rune as a menu bar image. Its shape shows the state, since macOS picks the colour:
 /// bare for normal sleep, outlined while paused, cut out of a solid tile while awake.
@@ -13,7 +12,7 @@ enum StatusIcon {
             switch state {
             case .off, .nothingSelected:
                 height = 14
-            case .paused:
+            case .waitingForPower, .lowBattery:
                 height = 9.5
                 context.addPath(CGPath(
                     roundedRect: tile.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 4, cornerHeight: 4, transform: nil))

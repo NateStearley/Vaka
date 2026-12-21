@@ -1,112 +1,95 @@
-import Foundation
-import VakaCore
+import AppKit
 import Observation
 
 /// Combines what the user asked for with the power situation, and applies the result.
 @Observable
 final class AppModel {
+    enum Session: Codable, Equatable {
+        case off
+        case indefinite
+        case until(Date)
+    }
+
+    private struct Saved: Codable {
+        var settings = AwakeSettings()
+        var session = Session.off
+    }
+
     var settings: AwakeSettings {
         didSet {
-            guard settings != oldValue else { return }
-            store.save(settings)
-            refresh()
+            if isOn, settings.durationMinutes != oldValue.durationMinutes { startSession() }
+            save()
+            apply()
         }
     }
-    /// How long the next session lasts. Changing it mid-session restarts the clock.
-    var duration: AwakeDuration {
+    private(set) var session: Session {
         didSet {
-            guard duration != oldValue else { return }
-            store.save(duration)
-            if isOn { startSession() }
+            scheduleEnd()
+            save()
+            apply()
         }
     }
+    private(set) var power = PowerStatus.current
+    /// False if macOS refused to block sleep, so the panel never claims otherwise.
+    private(set) var isApplied = true
 
-    private(set) var session: AwakeSession
-    private(set) var power: PowerStatus
-    private(set) var state: AwakeState = .off
-
-    let lidHelper = LidHelper()
-    let loginItem = LoginItem()
-    let hasLid = RootDomain.isLidClosed != nil
-    var hasBattery: Bool { power.batteryPercent != nil }
-
-    @ObservationIgnored private let store = SettingsStore()
-    @ObservationIgnored private let assertions = SleepAssertions()
-    @ObservationIgnored private var powerMonitor: PowerMonitor?
-    @ObservationIgnored private var expiry: Task<Void, Never>?
-
-    init() {
-        settings = store.loadSettings()
-        duration = store.loadDuration()
-        session = store.loadSession()
-        power = PowerMonitor.currentStatus()
-        if !hasLid { settings.preventsLidSleep = false }
-        powerMonitor = PowerMonitor { [weak self] status in
-            self?.power = status
-            self?.refresh()
-        }
-        scheduleExpiry()
-        refresh()
-    }
-
+    var state: AwakeState { AwakeState(isOn: isOn, settings: settings, power: power) }
     var isOn: Bool {
         get { session != .off }
-        set { newValue ? startSession() : setSession(.off) }
+        set { if newValue { startSession() } else { session = .off } }
     }
 
-    func setPreventsLidSleep(_ isOn: Bool) {
-        settings.preventsLidSleep = isOn
-        if isOn { lidHelper.install() }
+    @ObservationIgnored private let blocker = SleepBlocker()
+    @ObservationIgnored private var end: Task<Void, Never>?
+
+    init() {
+        let saved = UserDefaults.standard.data(forKey: "saved")
+            .flatMap { try? JSONDecoder().decode(Saved.self, from: $0) } ?? Saved()
+        settings = saved.settings
+        session = saved.session
+        scheduleEnd()
+        apply()
+        PowerStatus.onChange { [weak self] in
+            self?.power = .current
+            self?.apply()
+        }
+        // macOS can clear the lid switch when the display wakes, such as when the lid opens.
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.apply() }
+        }
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { [blocker] _ in
+            MainActor.assumeIsolated { _ = blocker.hold(system: false, display: false, lid: false) }
+        }
     }
 
     private func startSession() {
-        setSession(duration.seconds.map { .until(Date.now.addingTimeInterval($0)) } ?? .indefinite)
+        session = settings.durationMinutes.map { .until(.now + Double($0) * 60) } ?? .indefinite
     }
 
-    private func setSession(_ new: AwakeSession) {
-        session = new
-        store.save(new)
-        scheduleExpiry()
-        refresh()
-    }
-
-    private func scheduleExpiry() {
-        expiry?.cancel()
-        guard case .until(let end) = session else { return }
-        expiry = Task { [weak self] in
+    private func scheduleEnd() {
+        end?.cancel()
+        guard case .until(let date) = session else { return }
+        end = Task { [weak self] in
             // The continuous clock keeps counting if the Mac sleeps while paused.
-            try? await Task.sleep(for: .seconds(max(0, end.timeIntervalSinceNow)), clock: .continuous)
-            guard !Task.isCancelled else { return }
-            self?.setSession(.off)
+            try? await Task.sleep(for: .seconds(max(0, date.timeIntervalSinceNow)), clock: .continuous)
+            if !Task.isCancelled { self?.session = .off }
         }
     }
 
-    private func refresh() {
-        state = AwakeState(session: session, settings: settings, power: power, now: .now)
-        assertions.hold(state.blocks)
-        lidHelper.isWanted = state.blocks.contains(.lid)
+    private func save() {
+        let data = try? JSONEncoder().encode(Saved(settings: settings, session: session))
+        UserDefaults.standard.set(data, forKey: "saved")
     }
-}
 
-enum AwakeDuration: Int, CaseIterable, Identifiable {
-    case untilTurnedOff = 0
-    case minutes30 = 30
-    case hour1 = 60
-    case hours2 = 120
-    case hours4 = 240
-    case hours8 = 480
-
-    var id: Self { self }
-    var seconds: TimeInterval? { self == .untilTurnedOff ? nil : TimeInterval(rawValue * 60) }
-
-    var title: String {
-        switch self {
-        case .untilTurnedOff: "Until I turn it off"
-        case .minutes30: "30 minutes"
-        case .hour1: "1 hour"
-        case .hours2: "2 hours"
-        case .hours4: "4 hours"
-        case .hours8: "8 hours"
-        }
+    private func apply() {
+        let isActive = state == .active
+        isApplied = blocker.hold(
+            system: isActive && settings.keepsSystemAwake,
+            display: isActive && settings.preventsDisplaySleep,
+            lid: isActive && settings.preventsLidSleep)
     }
 }

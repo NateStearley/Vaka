@@ -1,4 +1,4 @@
-import VakaCore
+import ServiceManagement
 import SwiftUI
 
 struct PanelView: View {
@@ -7,30 +7,41 @@ struct PanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
-            Picker("Stay awake", selection: $model.duration) {
-                ForEach(AwakeDuration.allCases) { Text($0.title).tag($0) }
+            Picker("Stay awake", selection: $model.settings.durationMinutes) {
+                Text("Until I turn it off").tag(Int?.none)
+                ForEach([30, 60, 120, 240, 480], id: \.self) { minutes in
+                    Text(Duration.seconds(minutes * 60).formatted(.units(allowed: [.hours, .minutes], width: .wide)))
+                        .tag(Int?.some(minutes))
+                }
             }
             Divider()
             preventSection
-            if model.hasBattery {
+            if isLaptop {
                 Divider()
                 batterySection
             }
             Divider()
-            footer
+            HStack(alignment: .top) {
+                LoginToggle()
+                Spacer()
+                Button("Quit") { NSApplication.shared.terminate(nil) }
+                    .keyboardShortcut("q")
+            }
         }
         .toggleStyle(.checkbox)
         .padding(16)
         .frame(width: 320)
-        .onAppear { model.loginItem.refresh() }
     }
+
+    /// Every Mac with a battery has a lid, and no other Mac does.
+    private var isLaptop: Bool { model.power.batteryPercent != nil }
 
     private var header: some View {
         HStack(spacing: 12) {
             Image(nsImage: StatusIcon.image(for: model.state))
                 .resizable()
                 .scaledToFit()
-                .foregroundStyle(model.state.blocks.isEmpty ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
+                .foregroundStyle(model.state == .active ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
                 .frame(width: 30)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
@@ -48,49 +59,44 @@ struct PanelView: View {
     }
 
     private var detail: String {
+        guard model.isApplied else { return "macOS refused the change, so sleep may not behave as shown." }
         switch model.state {
-        case .off: "Your Mac sleeps as usual."
-        case .nothingSelected: "Choose what to prevent below."
-        case .paused(.notPluggedIn): "Resumes when you plug in."
-        case .paused(.lowBattery(let percent)): "Battery at \(percent)%. Resumes when you plug in."
+        case .off: return "Your Mac sleeps as usual."
+        case .nothingSelected: return "Choose what to prevent below."
+        case .waitingForPower: return "Resumes when you plug in."
+        case .lowBattery(let percent): return "Battery at \(percent)%. Resumes when you plug in."
         case .active:
-            if case .until(let end) = model.session {
-                "Until \(end.formatted(date: .omitted, time: .shortened))"
-            } else {
-                "Until you turn it off"
-            }
+            guard case .until(let end) = model.session else { return "Until you turn it off" }
+            return "Until \(end.formatted(date: .omitted, time: .shortened))"
         }
     }
 
     private var preventSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SectionTitle("Prevent")
+            sectionTitle("Prevent")
             // Shown checked and locked when another choice already includes it.
-            Toggle("System sleep", isOn: model.settings.systemSleepIsImplied
+            Toggle("System sleep", isOn: model.settings.impliesSystemAwake
                 ? .constant(true) : $model.settings.preventsSystemSleep)
-                .disabled(model.settings.systemSleepIsImplied)
+                .disabled(model.settings.impliesSystemAwake)
             Toggle("Display sleep", isOn: $model.settings.preventsDisplaySleep)
-            if model.hasLid {
-                Toggle("Sleep when the lid is closed", isOn: Binding(
-                    get: { model.settings.preventsLidSleep },
-                    set: { model.setPreventsLidSleep($0) }))
-                if model.settings.preventsLidSleep {
-                    LidHelperNotice(helper: model.lidHelper).padding(.leading, 20)
-                }
+            if isLaptop {
+                Toggle("Sleep when the lid is closed", isOn: $model.settings.preventsLidSleep)
             }
         }
     }
 
     private var batterySection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SectionTitle("On battery")
+            sectionTitle("On battery")
             Toggle("Only stay awake while plugged in", isOn: $model.settings.onlyWhilePluggedIn)
             Group {
                 Toggle("Pause when the battery is low", isOn: $model.settings.pausesOnLowBattery)
                 HStack {
-                    Slider(value: threshold, in: thresholdBounds, step: 5) { Text("Low battery level") }
-                        .labelsHidden()
-                    Text("\(model.settings.lowBatteryThreshold)%")
+                    Slider(value: $model.settings.lowBatteryThreshold, in: 5...50, step: 5) {
+                        Text("Low battery level")
+                    }
+                    .labelsHidden()
+                    Text("\(Int(model.settings.lowBatteryThreshold))%")
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                         .frame(width: 36, alignment: .trailing)
@@ -103,39 +109,7 @@ struct PanelView: View {
         }
     }
 
-    private var threshold: Binding<Double> {
-        Binding(
-            get: { Double(model.settings.lowBatteryThreshold) },
-            set: { model.settings.lowBatteryThreshold = Int($0) })
-    }
-
-    private var thresholdBounds: ClosedRange<Double> {
-        let range = AwakeSettings.thresholdRange
-        return Double(range.lowerBound)...Double(range.upperBound)
-    }
-
-    private var footer: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Toggle("Open at login", isOn: Binding(
-                    get: { model.loginItem.isEnabled },
-                    set: { model.loginItem.setEnabled($0) }))
-                Spacer()
-                Button("Quit") { NSApplication.shared.terminate(nil) }
-                    .keyboardShortcut("q")
-            }
-            if let error = model.loginItem.error {
-                Text(error).font(.caption).foregroundStyle(.red)
-            }
-        }
-    }
-}
-
-private struct SectionTitle: View {
-    let title: String
-    init(_ title: String) { self.title = title }
-
-    var body: some View {
+    private func sectionTitle(_ title: String) -> some View {
         Text(title)
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(.secondary)
@@ -143,34 +117,28 @@ private struct SectionTitle: View {
     }
 }
 
-/// Says plainly whether closing the lid is covered yet, and what to do if not.
-private struct LidHelperNotice: View {
-    let helper: LidHelper
+private struct LoginToggle: View {
+    @State private var isEnabled = false
+    @State private var error: String?
 
     var body: some View {
-        switch helper.status {
-        case .ready:
-            if helper.isHolding {
-                Text("You can close the lid now.").font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("Open at login", isOn: Binding(get: { isEnabled }, set: setEnabled))
+            if let error {
+                Text(error).font(.caption).foregroundStyle(.red)
             }
-        case .notInstalled:
-            notice("This needs a small helper that runs in the background.", button: "Set Up") { helper.install() }
-        case .needsApproval:
-            notice("Not working yet. Allow Vaka in System Settings to finish.", button: "Open System Settings") {
-                helper.openSystemSettings()
-            }
-        case .failed(let message):
-            notice("Closing the lid will still cause sleep. \(message)", button: "Try Again") { helper.install() }
         }
+        // The user can also change this in System Settings.
+        .onAppear { isEnabled = SMAppService.mainApp.status == .enabled }
     }
 
-    private func notice(_ text: String, button: String, action: @escaping () -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label(text, systemImage: "exclamationmark.triangle.fill")
-                .font(.caption)
-                .symbolRenderingMode(.multicolor)
-                .fixedSize(horizontal: false, vertical: true)
-            Button(button, action: action).controlSize(.small)
+    private func setEnabled(_ enable: Bool) {
+        do {
+            try enable ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
         }
+        isEnabled = SMAppService.mainApp.status == .enabled
     }
 }
