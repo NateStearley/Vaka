@@ -7,10 +7,15 @@ The icon is a bindrune: ᚢᛅᚴᛅ, "vaka" in the Viking Age runes, joined int
 
 ## Build
 
-    ./Scripts/build.sh      # makes build/Vaka.app
-    swift test              # runs the tests
+Open `Vaka.xcodeproj` in Xcode and press Run. To publish, choose Product > Archive.
 
-The build is signed with your Apple Development certificate. Set `SIGN_IDENTITY` to use another.
+    swift test                          # runs the tests
+
+After changing `Rune.swift`, redraw the icon:
+
+    swiftc Sources/Vaka/Rune.swift Scripts/make-icon/main.swift -o build/make-icon
+    build/make-icon build/AppIcon.iconset
+    iconutil -c icns build/AppIcon.iconset -o Resources/AppIcon.icns
 
 ## How it works
 

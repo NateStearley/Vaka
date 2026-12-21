@@ -1,4 +1,4 @@
-// Draws the app icon. Built by build.sh together with Sources/Vaka/Rune.swift.
+// Draws the app icon. See README.md for how to run it.
 // Usage: make-icon <output.iconset>
 import AppKit
 
