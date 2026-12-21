@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>dev.vaka.helper</string>
+	<key>BundleProgram</key><string>Contents/MacOS/VakaHelper</string>
+	<key>AssociatedBundleIdentifiers</key><array><string>dev.vaka.app</string></array>
+	<key>MachServices</key><dict><key>dev.vaka.helper</key><true/></dict>
+	<!-- Runs briefly at startup, and again after a crash, to undo a leftover override. -->
+	<key>RunAtLoad</key><true/>
+	<key>KeepAlive</key><dict><key>Crashed</key><true/></dict>
+</dict>
+</plist>
